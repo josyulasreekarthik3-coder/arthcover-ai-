@@ -1,0 +1,6 @@
+https://colab.research.google.com/drive/1BqJgcrjIGyhEBNlni0PPMb8NZExW7wiF?usp=sharing
+
+NOTES 
+SUPERVISED LEARNING:BOTH INPUT AND OUTPUT ARE THE MAPPED OUTPUTS 
+
++49 017645749257
