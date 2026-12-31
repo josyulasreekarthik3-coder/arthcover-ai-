@@ -63,17 +63,32 @@ class Searcher:
 def ask_ai(prompt):
     if not GROQ_KEY or "YOUR_KEY" in GROQ_KEY:
         return "Please put your Groq API key in app.py"
-    try:
-        client = Groq(api_key=GROQ_KEY)
-        r = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.2,
-            max_tokens=600
-        )
-        return r.choices[0].message.content
-    except Exception as e:
-        return f"Error: {str(e)}"
+
+    client = Groq(api_key=GROQ_KEY)
+
+    # Qwen models only (tried in order)
+    models = [
+        "qwen/qwen3-32b",
+        "qwen/qwen2.5-32b",
+        "qwen/qwen2.5-72b",
+        "qwen2.5-32b-instruct"
+    ]
+
+    last_error = None
+    for model_name in models:
+        try:
+            r = client.chat.completions.create(
+                model=model_name,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2,
+                max_tokens=700
+            )
+            return r.choices[0].message.content
+        except Exception as e:
+            last_error = str(e)
+            continue
+
+    return f"Error: {last_error}"
 
 @app.get("/")
 def home():
