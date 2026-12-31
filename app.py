@@ -4,9 +4,13 @@ from fastapi.responses import FileResponse
 import tempfile
 import os
 from groq import Groq
-from dotenv import load_dotenv
 
-load_dotenv()
+# Load .env only if the file exists (for local use)
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 try:
     import fitz
@@ -23,7 +27,8 @@ except ImportError:
 app = FastAPI(title="ArthCover AI")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-GROQ_KEY = os.getenv("GROQ_API_KEY")
+# Reads key from Render Environment Variable or local .env
+GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
 
 current_pages = []
 current_searcher = None
@@ -73,7 +78,7 @@ class Searcher:
 
 def call_qwen(prompt):
     if not GROQ_KEY:
-        return "API key not set. Please configure GROQ_API_KEY."
+        return "API key not set. Please configure GROQ_API_KEY on Render (Environment → GROQ_API_KEY)."
     try:
         client = Groq(api_key=GROQ_KEY)
         response = client.chat.completions.create(
@@ -205,24 +210,21 @@ def help_support():
 4. Use Claims to get required documents and a draft letter
 5. Use Documents to check what papers you still need
 
-All answers are based only on your uploaded policy and may include page numbers for verification.
-
-This is a student project for demonstration purposes."""
+All answers are based only on your uploaded policy and may include page numbers for verification."""
     }
 
 @app.get("/settings")
 def settings():
     loaded = "Yes" if current_searcher else "No"
+    key_status = "Set" if GROQ_KEY else "Not Set"
     return {
         "result": f"""Settings – ArthCover AI
 
-Theme: Full Light Green
-AI Status: Connected
+Theme: Light Green
+AI Status: {key_status}
 Policy Loaded: {loaded}
 Citations: Enabled
-Mode: Real-time Demo
-
-You can upload a new policy anytime from My Policies."""
+Mode: Real-time"""
     }
 
 @app.get("/dashboard-stats")
