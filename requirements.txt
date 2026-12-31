@@ -4,3 +4,4 @@ python-multipart
 pymupdf
 scikit-learn
 groq
+python-dotenv
