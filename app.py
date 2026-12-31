@@ -5,29 +5,23 @@ import tempfile
 import os
 from groq import Groq
 
-# Load .env only if the file exists (for local use)
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
-
 try:
     import fitz
-except ImportError:
+except:
     fitz = None
 
 try:
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.metrics.pairwise import cosine_similarity
-except ImportError:
+except:
     TfidfVectorizer = None
     cosine_similarity = None
 
-app = FastAPI(title="ArthCover AI")
+app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
+# PUT YOUR GROQ KEY HERE
+GROQ_KEY = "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"
 
 current_pages = []
 current_searcher = None
@@ -37,14 +31,11 @@ def extract_pages(path):
         return []
     try:
         doc = fitz.open(path)
-        pages = []
-        for i, page in enumerate(doc):
-            text = " ".join(page.get_text("text").split())
-            if len(text) > 40:
-                pages.append({"page": i + 1, "text": text})
+        pages = [{"page": i+1, "text": " ".join(p.get_text("text").split())}
+                 for i, p in enumerate(doc) if len(p.get_text("text").strip()) > 40]
         doc.close()
         return pages
-    except Exception:
+    except:
         return []
 
 class Searcher:
@@ -52,41 +43,35 @@ class Searcher:
         self.pages = pages
         if TfidfVectorizer and pages:
             try:
-                self.vec = TfidfVectorizer(stop_words="english", max_features=4000)
+                self.vec = TfidfVectorizer(stop_words="english", max_features=3000)
                 self.matrix = self.vec.fit_transform([p["text"] for p in pages])
-            except Exception:
+            except:
                 self.vec = None
         else:
             self.vec = None
 
-    def search(self, q, k=4):
+    def search(self, q, k=3):
         if not self.vec or not q.strip():
             return []
         try:
             scores = cosine_similarity(self.vec.transform([q]), self.matrix).flatten()
-            results = []
-            for i in scores.argsort()[::-1][:k]:
-                if scores[i] > 0.01:
-                    results.append({
-                        "page": self.pages[i]["page"],
-                        "text": self.pages[i]["text"][:280]
-                    })
-            return results
-        except Exception:
+            return [{"page": self.pages[i]["page"], "text": self.pages[i]["text"][:250]}
+                    for i in scores.argsort()[::-1][:k] if scores[i] > 0.01]
+        except:
             return []
 
-def call_qwen(prompt):
-    if not GROQ_KEY:
-        return "API key not set. Please configure GROQ_API_KEY on Render (Environment → GROQ_API_KEY)."
+def ask_ai(prompt):
+    if not GROQ_KEY or "YOUR_KEY" in GROQ_KEY:
+        return "Please put your Groq API key in app.py"
     try:
         client = Groq(api_key=GROQ_KEY)
-        response = client.chat.completions.create(
-            model="qwen/qwen3.8-27b",
+        r = client.chat.completions.create(
+            model="llama-3.1-8b-instant",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.2,
-            max_tokens=700
+            max_tokens=600
         )
-        return response.choices[0].message.content
+        return r.choices[0].message.content
     except Exception as e:
         return f"Error: {str(e)}"
 
@@ -104,7 +89,7 @@ async def upload(file: UploadFile = File(...)):
         pages = extract_pages(path)
         os.unlink(path)
         if not pages:
-            return {"error": "No readable text found in the PDF."}
+            return {"error": "No text found in PDF"}
         current_pages = pages
         current_searcher = Searcher(pages)
         return {"status": "success", "pages": len(pages)}
@@ -113,118 +98,51 @@ async def upload(file: UploadFile = File(...)):
 
 @app.post("/chat")
 def chat(data: dict):
-    question = data.get("question", "").strip()
-    if not question:
-        return {"answer": "Please type a question."}
-    hits = current_searcher.search(question) if current_searcher else []
-    context = "\n\n".join([f"Page {h['page']}: {h['text']}" for h in hits]) or "No relevant content found in the policy."
-    prompt = f"""You are ArthCover AI, an insurance policy assistant.
-Answer only using the policy excerpts below. Cite page numbers when possible.
-If the answer is not in the policy, clearly say so.
-
-Policy excerpts:
-{context}
-
-Question: {question}
-
-Answer:"""
-    return {"answer": call_qwen(prompt)}
+    q = data.get("question", "")
+    hits = current_searcher.search(q) if current_searcher else []
+    context = "\n\n".join([f"Page {h['page']}: {h['text']}" for h in hits]) or "No policy content found."
+    prompt = f"Answer from this policy text only. Cite pages if possible.\n\n{context}\n\nQuestion: {q}"
+    return {"answer": ask_ai(prompt)}
 
 @app.post("/coverage-check")
 def coverage_check(data: dict):
-    incident = data.get("incident", "").strip()
-    if not incident:
-        return {"result": "Please describe the incident."}
+    incident = data.get("incident", "")
     hits = current_searcher.search(incident) if current_searcher else []
-    context = "\n\n".join([f"Page {h['page']}: {h['text']}" for h in hits]) or "No relevant content found."
-    prompt = f"""You are ArthCover AI.
-Based only on the policy text, decide if the incident appears Covered, Not Covered, or Partially Covered.
-Mention the page number when possible. Be clear and short.
-
-Incident: {incident}
-
-Policy excerpts:
-{context}
-
-Response:"""
-    return {"result": call_qwen(prompt)}
+    context = "\n\n".join([f"Page {h['page']}: {h['text']}" for h in hits]) or "No content."
+    prompt = f"Incident: {incident}\n\nPolicy:\n{context}\n\nIs it Covered / Not Covered / Partially Covered? Cite page."
+    return {"result": ask_ai(prompt)}
 
 @app.post("/claim-assistant")
 def claim_assistant(data: dict):
-    description = data.get("description", "").strip()
-    if not description:
-        return {"result": "Please describe what happened."}
-    hits = current_searcher.search(description or "claim documents required") if current_searcher else []
-    context = "\n\n".join([f"Page {h['page']}: {h['text']}" for h in hits]) or "No relevant content found."
-    prompt = f"""You are ArthCover AI Claim Assistant.
-Based only on the policy text, provide:
-
-1. Short analysis of the incident
-2. List of required documents (bullet points)
-3. A short draft claim letter
-
-Keep it practical and clear. Mention page numbers where useful.
-
-Incident: {description}
-
-Policy excerpts:
-{context}
-
-Response:"""
-    return {"result": call_qwen(prompt)}
+    desc = data.get("description", "")
+    hits = current_searcher.search(desc or "claim documents") if current_searcher else []
+    context = "\n\n".join([f"Page {h['page']}: {h['text']}" for h in hits]) or "No content."
+    prompt = f"Incident: {desc}\n\nPolicy:\n{context}\n\n1. Short analysis\n2. Required documents\n3. Draft claim letter"
+    return {"result": ask_ai(prompt)}
 
 @app.post("/validate-documents")
 def validate_documents(data: dict):
-    docs = data.get("documents", "").strip()
-    if not docs:
-        return {"result": "Please list the documents you already have."}
-    hits = current_searcher.search("documents required claim form") if current_searcher else []
-    context = " ".join([h["text"][:180] for h in hits]) or "No claim document information found."
-    prompt = f"""You are ArthCover AI.
-User already has these documents: {docs}
-
-Policy information: {context}
-
-Tell the user which important documents may still be missing. Be brief and practical."""
-    return {"result": call_qwen(prompt)}
+    docs = data.get("documents", "")
+    hits = current_searcher.search("documents required claim") if current_searcher else []
+    context = " ".join([h["text"][:150] for h in hits]) or "No content."
+    prompt = f"User has: {docs}\nPolicy info: {context}\nWhat documents may be missing?"
+    return {"result": ask_ai(prompt)}
 
 @app.post("/recommendations")
 def recommendations():
     if not current_searcher:
-        return {"result": "Please upload a policy first to get recommendations."}
-    hits = current_searcher.search("benefits coverage exclusions waiting period")
-    context = " ".join([h["text"][:150] for h in hits[:3]])
-    prompt = f"""Based on this insurance policy text, give 2 or 3 short, practical recommendations for the user.
-Policy text: {context}"""
-    return {"result": call_qwen(prompt)}
+        return {"result": "Upload a policy first."}
+    hits = current_searcher.search("benefits coverage exclusions")
+    context = " ".join([h["text"][:120] for h in hits[:2]])
+    return {"result": ask_ai(f"Give 2 short recommendations:\n{context}")}
 
 @app.get("/help")
 def help_support():
-    return {
-        "result": """Help & Support – ArthCover AI
-
-1. Go to My Policies and upload your insurance PDF
-2. Use Ask AI Assistant to ask any policy question
-3. Use Coverage Check to verify an incident
-4. Use Claims to get required documents and a draft letter
-5. Use Documents to check what papers you still need
-
-All answers are based only on your uploaded policy and may include page numbers for verification."""
-    }
+    return {"result": "1. Upload policy\n2. Ask questions\n3. Check coverage\n4. Prepare claim\n5. Validate documents"}
 
 @app.get("/settings")
 def settings():
-    loaded = "Yes" if current_searcher else "No"
-    key_status = "Set" if GROQ_KEY else "Not Set"
-    return {
-        "result": f"""Settings – ArthCover AI
-
-Theme: Light Green
-AI Status: {key_status}
-Policy Loaded: {loaded}
-Citations: Enabled
-Mode: Real-time"""
-    }
+    return {"result": f"AI: {'Ready' if GROQ_KEY and 'YOUR_KEY' not in GROQ_KEY else 'Key missing'}\nPolicy: {'Loaded' if current_searcher else 'Not loaded'}"}
 
 @app.get("/dashboard-stats")
 def dashboard_stats():
@@ -232,12 +150,3 @@ def dashboard_stats():
         "policies_count": 1 if current_searcher else 0,
         "status": "Ready" if current_searcher else "Upload a policy"
     }
-
-@app.get("/ai-insights")
-def ai_insights():
-    if not current_searcher:
-        return {"insight": "Upload a policy to get personalized insights about coverage and claims."}
-    hits = current_searcher.search("waiting period exclusions coverage benefits")
-    context = " ".join([h["text"][:120] for h in hits[:2]])
-    prompt = f"Give one short, useful insight about this insurance policy in simple language:\n{context}"
-    return {"insight": call_qwen(prompt)}
