@@ -26,7 +26,8 @@ app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # The key comes from .env (your computer) or Environment (Render). Never paste it here.
-GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_KEY = GROQ_KEY.replace("GROQ_API_KEY=", "").strip().strip("\"'").strip()
 TEXT_MODEL = "openai/gpt-oss-120b"
 VISION_MODEL = "qwen/qwen3.8-27b"
 
