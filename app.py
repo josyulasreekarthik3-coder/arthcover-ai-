@@ -27,8 +27,9 @@ except ImportError:
 app = FastAPI(title="ArthCover AI")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-# Reads key from Render Environment Variable or local .env
 GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
+if not GROQ_KEY:
+    GROQ_KEY = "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"
 
 current_pages = []
 current_searcher = None
